@@ -151,6 +151,22 @@ void main () {
   gl_FragColor = max(vec4(color, alpha) + (noise - 0.5) / 255.0, 0.0);
 }`;
 
+/**
+ * Reads the velocity around one spot and packs it into 8-bit channels. 0.5 is no motion, and the
+ * value saturates toward 0 or 1 as the gas starts really moving.
+ */
+const motion = `${HEADER}
+uniform sampler2D uVelocity;
+uniform vec2 point;
+uniform float span;
+uniform float aspect;
+void main() {
+  vec2 uv = point + (vUv - 0.5) * vec2(span * 2.0, span * 2.0 * aspect);
+  vec2 v = texture2D(uVelocity, uv).xy;
+  vec2 n = v / (abs(v) + 48.0);
+  gl_FragColor = vec4(n * 0.5 + 0.5, 0.0, 1.0);
+}`;
+
 /** The fragment shader of each pass. */
 export const FRAGMENT = {
   splat,
@@ -162,4 +178,5 @@ export const FRAGMENT = {
   pressure,
   gradientSubtract,
   display,
+  motion,
 };

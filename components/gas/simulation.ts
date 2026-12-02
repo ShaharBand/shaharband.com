@@ -17,6 +17,7 @@ import { FRAGMENT, VERTEX } from "./shaders";
 import {
   clearCanvas,
   compileShader,
+  createByteTarget,
   createContext,
   createDoubleTarget,
   createProgram,
@@ -35,11 +36,23 @@ import {
 /** A position on the canvas in fractions of its size, with the origin at the bottom left. */
 export type Point = { x: number; y: number };
 
+/** A spot to read, plus how far around it (in fractions of the canvas width) the reading reaches. */
+export type Watch = Point & { span: number };
+
 export type Simulation = {
   /** The width of the canvas divided by its height. */
   readonly aspect: number;
   /** Draws the stretch of a stroke that runs from one point to the next. */
   stroke(from: Point, to: Point): void;
+  /** The spot, in canvas fractions, that `touching` reads. Null stops the reading. */
+  watch(spot: Watch | null): void;
+  /** How much dye is on the watched spot, from 0 to 1. */
+  touching(): number;
+  /**
+   * The smoke on the watched spot. `amount` is how thick it is. `x` and `y` are the way it is
+   * moving (positive x flows right, positive y flows up), and `rush` is how hard it is moving.
+   */
+  flow(): { amount: number; x: number; y: number; rush: number };
   /** Stops the simulation and frees everything it holds. */
   destroy(): void;
 };
@@ -89,7 +102,12 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
     pressure: program(FRAGMENT.pressure),
     gradientSubtract: program(FRAGMENT.gradientSubtract),
     display: program(FRAGMENT.display),
+    motion: program(FRAGMENT.motion),
   };
+
+  const motionSize = 12;
+  const motionTarget = createByteTarget(gl, motionSize, motionSize);
+  const motionBytes = new Uint8Array(motionSize * motionSize * 4);
 
   // The fields. They are reallocated whenever the canvas changes size.
 
@@ -220,6 +238,71 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
       uTexture: dye.read,
       texelSize: [1 / dye.read.width, 1 / dye.read.height],
     });
+    sense();
+  }
+
+  // One small patch of the canvas, read after it is drawn, so a character can tell when smoke
+  // reaches it. The buffer is only valid until the browser presents the frame.
+  const maxSample = 160;
+  const sample = new Uint8Array(maxSample * maxSample * 4);
+  let watched: Watch | null = null;
+  let touched = 0;
+  let moveX = 0;
+  let moveY = 0;
+  let rush = 0;
+
+  function sense() {
+    if (!watched) {
+      touched = 0;
+      moveX = 0;
+      moveY = 0;
+      rush = 0;
+      return;
+    }
+    sampleMotion();
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const size = Math.max(16, Math.min(maxSample, Math.floor(watched.span * 2 * width)));
+    const x = Math.max(0, Math.min(width - size, Math.floor(watched.x * width - size / 2)));
+    const y = Math.max(0, Math.min(height - size, Math.floor(watched.y * height - size / 2)));
+    gl.readPixels(x, y, size, size, gl.RGBA, gl.UNSIGNED_BYTE, sample);
+    let sum = 0;
+    for (let i = 0; i < size * size; i++) {
+      const pixel = i * 4;
+      const dye = Math.max(sample[pixel], sample[pixel + 1], sample[pixel + 2]) / 255;
+      if (dye > 0.05) sum += dye;
+    }
+    const amount = Math.min(1, (sum / (size * size)) * 5);
+    touched += (amount - touched) * 0.5;
+  }
+
+  /** Reads the gas velocity across the watched spot. Still smoke leaves him alone. */
+  function sampleMotion() {
+    if (!watched || !allocated) return;
+    render(gl, programs.motion, motionTarget, {
+      uVelocity: velocity.read,
+      point: [watched.x, watched.y],
+      span: watched.span,
+      aspect: canvas.width / Math.max(canvas.height, 1),
+    });
+    gl.readPixels(0, 0, motionSize, motionSize, gl.RGBA, gl.UNSIGNED_BYTE, motionBytes);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let sx = 0;
+    let sy = 0;
+    let speed = 0;
+    const cells = motionSize * motionSize;
+    for (let i = 0; i < motionBytes.length; i += 4) {
+      const vx = (motionBytes[i] / 255) * 2 - 1;
+      const vy = (motionBytes[i + 1] / 255) * 2 - 1;
+      sx += vx;
+      sy += vy;
+      speed += Math.hypot(vx, vy);
+    }
+    const mean = speed / cells;
+    const live = mean / (mean + 0.08);
+    rush += (live - rush) * 0.28;
+    moveX += (sx / cells - moveX) * 0.28;
+    moveY += (sy / cells - moveY) * 0.28;
   }
 
   // The loop. It runs while dye is still fading and sleeps otherwise.
@@ -236,6 +319,10 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
     frame = 0;
     if (!fading(now)) {
       clearCanvas(gl);
+      touched = 0;
+      moveX = 0;
+      moveY = 0;
+      rush = 0;
       return;
     }
     resize();
@@ -296,6 +383,7 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
     document.removeEventListener("visibilitychange", onVisibilityChange);
     canvas.removeEventListener("webglcontextlost", onContextLost);
     release();
+    deleteTarget(gl, motionTarget);
     for (const { handle } of Object.values(programs)) gl.deleteProgram(handle);
     gl.deleteShader(vertex);
     gl.deleteBuffer(quad);
@@ -310,6 +398,11 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
       return canvas.width / canvas.height;
     },
     stroke,
+    watch(point) {
+      watched = point;
+    },
+    touching: () => touched,
+    flow: () => ({ amount: touched, x: moveX, y: moveY, rush }),
     destroy,
   };
 }

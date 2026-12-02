@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Buddy } from "@/components/buddy/buddy";
 import { gas } from "@/components/gas/settings";
 
 type Knob = keyof typeof gas;
@@ -50,17 +52,23 @@ function reading(value: number): string {
   return String(Math.round(value * 1000) / 1000);
 }
 
-/** The tornado button that opens the gas knobs. Sits where the name used to be. */
+/** The character stands where the wind button was. Clicking him opens the gas knobs. */
 export function GasMenu() {
   const [open, setOpen] = useState(false);
+  const [ready, setReady] = useState(false);
   const [values, setValues] = useState(gas);
   const menu = useRef<HTMLDivElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
   const panelId = useId();
+
+  useEffect(() => setReady(true), []);
 
   useEffect(() => {
     if (!open) return;
     function onPointerDown(event: PointerEvent) {
-      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target;
+      if (target instanceof Element && target.closest(".nav-menu, .buddy-button")) return;
+      setOpen(false);
     }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") setOpen(false);
@@ -80,20 +88,17 @@ export function GasMenu() {
 
   return (
     <div className="nav-menu" ref={menu}>
-      <button
-        type="button"
-        className="nav-link nav-menu-button"
-        aria-label="Gas settings"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9.8 4.4A2 2 0 1 1 11 8H2" />
-          <path d="M17.5 8a2.5 2.5 0 1 1 2 4H2" />
-          <path d="M12.8 19.6A2 2 0 1 0 14 16H2" />
-        </svg>
-      </button>
+      <div className="nav-menu-slot" ref={slot} />
+      {ready &&
+        createPortal(
+          <Buddy
+            anchor={slot}
+            expanded={open}
+            controls={panelId}
+            onToggle={() => setOpen((current) => !current)}
+          />,
+          document.body,
+        )}
       {open && (
         <div className="nav-panel" id={panelId} role="dialog" aria-label="Gas settings">
           <p className="nav-panel-title">Gas</p>

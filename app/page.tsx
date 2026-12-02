@@ -8,8 +8,8 @@ export default function Home() {
     <>
       <Gas>
         {/* <GasIntro /> */}
+        <Nav />
       </Gas>
-      <Nav />
       <main className="stage">
         <Hero />
       </main>
