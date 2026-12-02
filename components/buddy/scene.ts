@@ -81,8 +81,8 @@ export function mountBuddy(
   let leanVX = 0;
   let leanVY = 0;
 
-  const nav = document.querySelector(".nav");
-  const button = canvas.closest(".buddy-button");
+  const nav = document.querySelector<HTMLElement>(".nav");
+  const button = canvas.closest<HTMLElement>(".buddy-button");
 
   function linkAccent(target: EventTarget | null): string | null {
     if (!(target instanceof Element)) return null;
