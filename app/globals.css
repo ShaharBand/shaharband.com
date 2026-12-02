@@ -45,7 +45,24 @@ a:focus-visible {
   z-index: 0;
   width: 100%;
   height: 100%;
+  opacity: 0;
   pointer-events: none;
+}
+
+.gas-ready {
+  animation: gas-focus 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+
+@keyframes gas-focus {
+  from {
+    opacity: 0;
+    filter: blur(18px);
+  }
+
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
 }
 
 /* A frosted pill, so the smoke passing behind it shows through as a soft blur. */
@@ -344,6 +361,11 @@ a:focus-visible {
 
 
 @media (prefers-reduced-motion: reduce) {
+  .gas {
+    opacity: 1;
+  }
+
+  .gas-ready,
   .hero h1,
   .subtitle,
   .nav {

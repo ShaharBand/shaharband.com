@@ -27,7 +27,7 @@ export function createContext(
   const attributes: WebGLContextAttributes = {
     alpha: true,
     premultipliedAlpha: true,
-    depth: false,
+    depth: true,
     stencil: false,
     antialias: false,
   };
@@ -117,6 +117,11 @@ export function compileShader(gl: GL, type: number, source: string): WebGLShader
   const shader = gl.createShader(type)!;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const message = gl.getShaderInfoLog(shader) || "Unknown WebGL shader error";
+    gl.deleteShader(shader);
+    throw new Error(message);
+  }
   return shader;
 }
 
@@ -127,6 +132,12 @@ export function createProgram(gl: GL, vertex: WebGLShader, fragmentSource: strin
   gl.attachShader(handle, fragment);
   gl.bindAttribLocation(handle, 0, "aPosition");
   gl.linkProgram(handle);
+  if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) {
+    const message = gl.getProgramInfoLog(handle) || "Unknown WebGL program link error";
+    gl.deleteProgram(handle);
+    gl.deleteShader(fragment);
+    throw new Error(message);
+  }
   gl.deleteShader(fragment);
 
   const locations = new Map<string, WebGLUniformLocation | null>();

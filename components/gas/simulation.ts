@@ -13,6 +13,7 @@ import {
   SIM_RESOLUTION,
   gas,
 } from "./settings";
+import { createVoxelScene } from "./voxel-scene";
 import { FRAGMENT, VERTEX } from "./shaders";
 import {
   clearCanvas,
@@ -45,6 +46,25 @@ export type Simulation = {
 };
 
 type Color = [number, number, number];
+
+type FluidLayer = {
+  velocity: DoubleTarget;
+  dye: DoubleTarget;
+  pressure: DoubleTarget;
+  divergence: Target;
+  curl: Target;
+  obstacle: Target;
+  depthCenter: number;
+  depthHalf: number;
+  opacity: number;
+  amount: number;
+};
+
+const DEPTH_LAYERS = [
+  { depthCenter: -2.4, depthHalf: 2.05, opacity: 0.65, amount: 0.72 },
+  { depthCenter: 0, depthHalf: 1.9, opacity: 0.72, amount: 0.55 },
+  { depthCenter: 2.4, depthHalf: 2.05, opacity: 0.5, amount: 0.4 },
+];
 
 /** A fully saturated colour at `hue` (0 to 1 around the wheel). */
 function neon(hue: number): Color {
@@ -79,6 +99,7 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
   const quad = createQuad(gl);
   const vertex = compileShader(gl, gl.VERTEX_SHADER, VERTEX);
   const program = (fragment: string): Program => createProgram(gl, vertex, fragment);
+  const voxelScene = createVoxelScene(gl, quad);
   const programs = {
     splat: program(FRAGMENT.splat),
     advection: program(FRAGMENT.advection),
@@ -93,17 +114,20 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
 
   // The fields. They are reallocated whenever the canvas changes size.
 
-  let velocity!: DoubleTarget;
-  let dye!: DoubleTarget;
-  let pressure!: DoubleTarget;
-  let divergence!: Target;
-  let curl!: Target;
+  let layers: FluidLayer[] = [];
   let allocated = false;
 
   function release() {
     if (!allocated) return;
-    for (const field of [velocity, dye, pressure]) deleteDoubleTarget(gl, field);
-    for (const field of [divergence, curl]) deleteTarget(gl, field);
+    for (const layer of layers) {
+      for (const field of [layer.velocity, layer.dye, layer.pressure]) {
+        deleteDoubleTarget(gl, field);
+      }
+      for (const field of [layer.divergence, layer.curl, layer.obstacle]) {
+        deleteTarget(gl, field);
+      }
+    }
+    layers = [];
     allocated = false;
   }
 
@@ -125,12 +149,17 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
     canvas.height = height;
     release();
     const coarse = gridSize(SIM_RESOLUTION);
+    const obstacleGrid = gridSize(Math.min(SIM_RESOLUTION * 2, width, height));
     const fine = gridSize(Math.min(DYE_RESOLUTION, width, height));
-    velocity = createDoubleTarget(gl, format, ...coarse);
-    pressure = createDoubleTarget(gl, format, ...coarse);
-    divergence = createTarget(gl, format, ...coarse);
-    curl = createTarget(gl, format, ...coarse);
-    dye = createDoubleTarget(gl, format, ...fine);
+    layers = DEPTH_LAYERS.map((depth) => ({
+      velocity: createDoubleTarget(gl, format, ...coarse),
+      pressure: createDoubleTarget(gl, format, ...coarse),
+      divergence: createTarget(gl, format, ...coarse),
+      curl: createTarget(gl, format, ...coarse),
+      obstacle: createTarget(gl, format, ...obstacleGrid),
+      dye: createDoubleTarget(gl, format, ...fine),
+      ...depth,
+    }));
     allocated = true;
   }
 
@@ -147,82 +176,109 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
       radius: gas.size * aspect,
     };
 
-    render(gl, programs.splat, velocity.write, {
-      ...puff,
-      uTarget: velocity.read,
-      color: [force[0], force[1], 0],
-    });
-    swap(velocity);
+    for (const layer of layers) {
+      render(gl, programs.splat, layer.velocity.write, {
+        ...puff,
+        uTarget: layer.velocity.read,
+        color: [force[0], force[1], 0],
+      });
+      swap(layer.velocity);
 
-    render(gl, programs.splat, dye.write, {
-      ...puff,
-      uTarget: dye.read,
-      color: color.map((channel) => channel * amount),
-    });
-    swap(dye);
+      render(gl, programs.splat, layer.dye.write, {
+        ...puff,
+        uTarget: layer.dye.read,
+        color: color.map((channel) => channel * amount * layer.amount),
+      });
+      swap(layer.dye);
+    }
   }
 
   /** Moves the fluid on by `dt` seconds. */
   function step(dt: number) {
-    const texelSize = [1 / velocity.read.width, 1 / velocity.read.height];
-    const pass = (program: Program, target: Target, uniforms: Uniforms) =>
-      render(gl, program, target, { texelSize, ...uniforms });
+    for (const layer of layers) {
+      const texelSize = [1 / layer.velocity.read.width, 1 / layer.velocity.read.height];
+      const pass = (program: Program, target: Target, uniforms: Uniforms) =>
+        render(gl, program, target, { texelSize, ...uniforms });
 
-    pass(programs.curl, curl, { uVelocity: velocity.read });
+      pass(programs.curl, layer.curl, { uVelocity: layer.velocity.read });
 
-    pass(programs.vorticity, velocity.write, {
-      uVelocity: velocity.read,
-      uCurl: curl,
-      swirl: gas.swirl,
-      dt,
-    });
-    swap(velocity);
-
-    pass(programs.divergence, divergence, { uVelocity: velocity.read });
-
-    pass(programs.decay, pressure.write, { uTexture: pressure.read, value: PRESSURE_DECAY });
-    swap(pressure);
-
-    for (let i = 0; i < PRESSURE_ITERATIONS; i++) {
-      pass(programs.pressure, pressure.write, {
-        uPressure: pressure.read,
-        uDivergence: divergence,
+      pass(programs.vorticity, layer.velocity.write, {
+        uVelocity: layer.velocity.read,
+        uCurl: layer.curl,
+        swirl: gas.swirl,
+        dt,
       });
-      swap(pressure);
+      swap(layer.velocity);
+
+      pass(programs.divergence, layer.divergence, { uVelocity: layer.velocity.read });
+
+      pass(programs.decay, layer.pressure.write, {
+        uTexture: layer.pressure.read,
+        value: PRESSURE_DECAY,
+      });
+      swap(layer.pressure);
+
+      for (let i = 0; i < PRESSURE_ITERATIONS; i++) {
+        pass(programs.pressure, layer.pressure.write, {
+          uPressure: layer.pressure.read,
+          uDivergence: layer.divergence,
+        });
+        swap(layer.pressure);
+      }
+
+      pass(programs.gradientSubtract, layer.velocity.write, {
+        uPressure: layer.pressure.read,
+        uVelocity: layer.velocity.read,
+      });
+      swap(layer.velocity);
+
+      pass(programs.advection, layer.velocity.write, {
+        uVelocity: layer.velocity.read,
+        uSource: layer.velocity.read,
+        uObstacle: layer.obstacle,
+        obstacleTexel: [1 / layer.obstacle.width, 1 / layer.obstacle.height],
+        dt,
+        dissipation: gas.motionFade,
+      });
+      swap(layer.velocity);
+
+      pass(programs.advection, layer.dye.write, {
+        uVelocity: layer.velocity.read,
+        uSource: layer.dye.read,
+        uObstacle: layer.obstacle,
+        obstacleTexel: [1 / layer.obstacle.width, 1 / layer.obstacle.height],
+        dt,
+        dissipation: gas.colorFade,
+      });
+      swap(layer.dye);
     }
-
-    pass(programs.gradientSubtract, velocity.write, {
-      uPressure: pressure.read,
-      uVelocity: velocity.read,
-    });
-    swap(velocity);
-
-    pass(programs.advection, velocity.write, {
-      uVelocity: velocity.read,
-      uSource: velocity.read,
-      dt,
-      dissipation: gas.motionFade,
-    });
-    swap(velocity);
-
-    pass(programs.advection, dye.write, {
-      uVelocity: velocity.read,
-      uSource: dye.read,
-      dt,
-      dissipation: gas.colorFade,
-    });
-    swap(dye);
   }
 
-  /** Shows the dye on the canvas. */
-  function display() {
+  /** Shows the dye on the canvas, over whatever was drawn there first. */
+  function display(layer: FluidLayer) {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     render(gl, programs.display, null, {
-      uTexture: dye.read,
-      texelSize: [1 / dye.read.width, 1 / dye.read.height],
+      uTexture: layer.dye.read,
+      texelSize: [1 / layer.dye.read.width, 1 / layer.dye.read.height],
+      uOpacity: layer.opacity,
     });
+    gl.disable(gl.BLEND);
   }
 
-  // The loop. It runs while dye is still fading and sleeps otherwise.
+  /** Composites rear and center fluid behind the object, with the near slice in front. */
+  function present(now: number) {
+    clearCanvas(gl);
+    if (fading(now)) {
+      display(layers[0]);
+      display(layers[1]);
+    }
+    voxelScene.render(now / 1000, canvas.width / canvas.height);
+    if (fading(now)) display(layers[2]);
+  }
+
+  // The loop stays up while the page is visible: the cube is always drawn, and the fluid is only
+  // stepped while dye remains.
 
   let frame = 0;
   let lastFrame = 0;
@@ -234,15 +290,23 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
 
   function tick(now: number) {
     frame = 0;
-    if (!fading(now)) {
-      clearCanvas(gl);
-      return;
-    }
+    if (stopped) return;
     resize();
+    for (const layer of layers) {
+      voxelScene.renderObstacle(
+        now / 1000,
+        canvas.width / canvas.height,
+        layer.obstacle,
+        layer.depthCenter,
+        layer.depthHalf,
+      );
+    }
     const dt = Math.min(Math.max((now - lastFrame) / 1000, 0), MAX_STEP_SECONDS);
     lastFrame = now;
-    step(dt);
-    display();
+    // The dye carries itself once a stroke is done, so the fluid only needs stepping while it
+    // remains. The cube is drawn either way.
+    if (fading(now)) step(dt);
+    present(now);
     frame = requestAnimationFrame(tick);
   }
 
@@ -259,7 +323,7 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
 
   function onVisibilityChange() {
     if (document.hidden) pause();
-    else if (fading(performance.now())) run();
+    else run();
   }
 
   function onContextLost() {
@@ -296,12 +360,14 @@ export function createSimulation(canvas: HTMLCanvasElement): Simulation | null {
     document.removeEventListener("visibilitychange", onVisibilityChange);
     canvas.removeEventListener("webglcontextlost", onContextLost);
     release();
+    voxelScene.destroy();
     for (const { handle } of Object.values(programs)) gl.deleteProgram(handle);
     gl.deleteShader(vertex);
     gl.deleteBuffer(quad);
   }
 
   resize();
+  run();
   document.addEventListener("visibilitychange", onVisibilityChange);
   canvas.addEventListener("webglcontextlost", onContextLost);
 

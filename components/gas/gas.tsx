@@ -36,7 +36,11 @@ export function Gas({ children }: { children?: ReactNode }) {
 
   return (
     <GasContext.Provider value={simulation}>
-      <canvas ref={canvas} className="gas" aria-hidden="true" />
+      <canvas
+        ref={canvas}
+        className={`gas${simulation ? " gas-ready" : ""}`}
+        aria-hidden="true"
+      />
       {children}
     </GasContext.Provider>
   );

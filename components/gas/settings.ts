@@ -13,7 +13,7 @@ export const PRESSURE_DECAY = 0.8;
 export const gas = {
   swirl: 0,
   throw: 6400,
-  size: 0.0024,
+  size: 0.0010,
   brightness: 20,
   colorFade: 1.7,
   motionFade: 0.4,
@@ -31,6 +31,25 @@ export const IDLE_MS = 11_000;
 
 // Each new hue lands at least this far around the wheel from the last, so the change always shows.
 export const MIN_HUE_STEP = 0.2;
+
+// The animated voxel scene. `radius` is half its size as a fraction of the canvas's short side.
+// `fill` controls how much of each grid cell a voxel occupies.
+export const voxelScene = {
+  cells: 8,
+  radius: 0.09,
+  center: [0.5, 0.76],
+  fill: 0.94,
+  // Physics uses smaller blocks than rendering, leaving resolvable channels between voxels.
+  collisionScale: 0.62,
+  bevel: 0.16,
+  wobble: 0.045,
+  spin: 0.16,
+  introSeconds: 3.4,
+  shapeHoldSeconds: 3.2,
+  shapeMorphSeconds: 1.6,
+  color: [0.28, 0.43, 0.62],
+  top: [0.76, 0.86, 0.94],
+};
 
 // Dye is laid down at a steady rate while a stroke moves, so a slow stroke is as vivid as a
 // fast one, plus a little more per unit of travel. One splat never adds more than MAX_DYE.
