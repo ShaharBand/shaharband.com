@@ -26,22 +26,29 @@ export function sunglasses(track: Track, arms: boolean): THREE.Group {
   return group;
 }
 
-/** Two body-colored palms. The left holds a red pill, the right a blue one. */
+/** Two palms. The left holds a red pill, the right a blue one, with fingers laid over them. */
 export function createHands(track: Track): Hand[] {
   const map = paintTexture(128, 64, (ctx) => {
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
-    ctx.roundRect(2, 8, 124, 48, 24);
+    ctx.roundRect(1, 1, 126, 62, 31);
     ctx.fill();
   });
   track.keep(map);
+  const blob = track.geo(new THREE.CircleGeometry(1, 20));
   return [-1, 1].map((side) => {
     const root = new THREE.Group();
     const skin = track.mat(new THREE.MeshBasicMaterial({ color: 0xff9a70 }));
-    const hand = new THREE.Mesh(track.geo(new THREE.CircleGeometry(1, 28)), skin);
-    hand.scale.set(0.11, 0.05, 1);
+    const palm = new THREE.Mesh(blob, skin);
+    palm.scale.set(0.145, 0.07, 1);
+    palm.position.y = -0.03;
+    palm.renderOrder = 4;
+    const wrist = new THREE.Mesh(blob, skin);
+    wrist.scale.set(0.055, 0.04, 1);
+    wrist.position.set(-side * 0.13, -0.045, 0);
+    wrist.renderOrder = 4;
     const pill = new THREE.Mesh(
-      track.geo(new THREE.PlaneGeometry(0.09, 0.042)),
+      track.geo(new THREE.PlaneGeometry(0.26, 0.12)),
       track.mat(
         new THREE.MeshBasicMaterial({
           map,
@@ -52,12 +59,29 @@ export function createHands(track: Track): Hand[] {
         }),
       ),
     );
-    pill.position.set(0, 0.01, 0.02);
+    pill.position.set(0, 0.004, 0.02);
     pill.renderOrder = 6;
-    root.add(hand, pill);
+    root.add(palm, wrist, pill);
+    for (const [x, y, sx, sy] of grip(side)) {
+      const finger = new THREE.Mesh(blob, skin);
+      finger.scale.set(sx, sy, 1);
+      finger.position.set(x, y, 0.045);
+      finger.renderOrder = 7;
+      root.add(finger);
+    }
     root.visible = false;
     return { root, side, skin };
   });
+}
+
+/** Three fingertips rest on the pill. The thumb pinches the inner end. */
+function grip(side: number): ReadonlyArray<readonly [number, number, number, number]> {
+  return [
+    [-0.072, 0.046, 0.02, 0.04],
+    [0, 0.052, 0.02, 0.044],
+    [0.072, 0.046, 0.02, 0.04],
+    [-side * 0.112, -0.01, 0.04, 0.024],
+  ];
 }
 
 function drawGlasses(ctx: CanvasRenderingContext2D, arms: boolean) {
@@ -131,7 +155,7 @@ export function placeGlasses(group: THREE.Group, amount: number, y: number, z: n
 
 export function placeHands(hands: Hand[], amount: number) {
   for (const hand of hands) {
-    hand.root.position.set(hand.side * (0.34 + amount * 0.14), 0.58, 0.2);
+    hand.root.position.set(hand.side * (0.4 + amount * 0.16), 0.52, 0.2);
     hand.root.scale.setScalar(Math.max(amount, 0.001));
     hand.root.visible = amount > 0.04;
   }
